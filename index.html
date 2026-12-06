@@ -170,9 +170,14 @@
     const SMOOTHING_ALPHA = 0.75; // weight of the new frame: 1 = none; lower = steadier but laggier
     const MAX_JUMP = 0.15;       // wrist movement per frame (in frame widths) that resets history
 
-    // Pinch distances are in units of frame width. Two thresholds prevent flicker.
-    const PINCH_ON = 0.045;
-    const PINCH_OFF = 0.065;
+    // Pinch thresholds are ratios: thumb-to-index distance divided by hand size, so they scale
+    // with distance from the camera. Two thresholds prevent flicker.
+    const PINCH_RATIO_ON = 0.24;
+    const PINCH_RATIO_OFF = 0.34;
+    // Below this hand size the landmarks are too imprecise for pinch detection. The gap between
+    // the two values stops a hand hovering near the limit from flickering on and off.
+    const MIN_HAND_SIZE = 0.04;
+    const RESUME_HAND_SIZE = 0.045;
     const LOST_HAND_MS = 150;    // release a note if its hand is gone this long
     const STALLED_VIDEO_MS = 1000; // release all notes if the camera stops sending frames
     const PINCH_COLOR = "#22ff66";
@@ -534,11 +539,21 @@
       }
 
       for (const hand of hands) {
-        const state = pinches.get(hand.key) ?? { isPinching: false };
-        const distance = pinchDistance(hand.landmarks);
+        const state = pinches.get(hand.key) ?? { isPinching: false, tooSmall: false };
         state.lastSeen = now;
 
-        if (!state.isPinching && distance < PINCH_ON) {
+        if (hand.size < MIN_HAND_SIZE) state.tooSmall = true;
+        else if (hand.size > RESUME_HAND_SIZE) state.tooSmall = false;
+
+        const ratio = pinchDistance(hand.landmarks) / hand.size;
+
+        if (state.tooSmall) {
+          // Too far away to detect reliably: release any note and skip detection.
+          if (state.isPinching) {
+            state.isPinching = false;
+            synth?.triggerRelease(state.note);
+          }
+        } else if (!state.isPinching && ratio < PINCH_RATIO_ON) {
           state.isPinching = true;
           state.midi = hand.midi;
           state.note = noteName(hand.midi);
@@ -547,7 +562,7 @@
           // Velocity is a 0-1 gain: convert "dB below the master volume" into that scale.
           const velocity = 10 ** ((state.volumeDb - DB_NEAR) / 20);
           synth?.triggerAttack(state.note, undefined, velocity); // fixed for the whole note
-        } else if (state.isPinching && distance > PINCH_OFF) {
+        } else if (state.isPinching && ratio > PINCH_RATIO_OFF) {
           state.isPinching = false;
           synth?.triggerRelease(state.note); // the note that started, even if the hand moved
         }

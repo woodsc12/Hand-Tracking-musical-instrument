@@ -9,19 +9,20 @@
     'unsafe-inline' is needed for the inline <script> and <style> in this single-file app.
     'wasm-unsafe-eval' lets MediaPipe compile its WebAssembly.
     worker-src blob: lets Tone.js run its audio timing worker.
+    connect-src also allows the two folders that hold the instrument samples.
   -->
   <meta http-equiv="Content-Security-Policy" content="
     default-src 'none';
     script-src 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/ https://cdn.jsdelivr.net/npm/tone@15.0.4/build/;
     worker-src blob:;
-    connect-src https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/ https://storage.googleapis.com/mediapipe-models/;
+    connect-src https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/ https://storage.googleapis.com/mediapipe-models/ https://tonejs.github.io/audio/salamander/ https://cdn.jsdelivr.net/gh/nbrosowsky/tonejs-instruments@622c2f1c32c8cfce4158ddc3eb26e518ddef37e5/samples/;
     style-src 'unsafe-inline';
     media-src blob: mediastream:;
     base-uri 'none';
     form-action 'none';
   ">
 
-  <title>Hand Tracking Instrument - Phase 4C</title>
+  <title>Hand Tracking Instrument - Phase 4D</title>
 
   <!-- Subresource Integrity: the browser refuses to run this file if its hash doesn't match. -->
   <script
@@ -47,7 +48,7 @@
 
     h1 { margin: 0; font-size: 1.4rem; }
 
-    button {
+    #startButton {
       position: fixed;
       bottom: 24px;
       left: 50%;
@@ -64,7 +65,7 @@
       cursor: pointer;
     }
 
-    button:disabled { opacity: 0.5; cursor: default; }
+    #startButton:disabled { opacity: 0.5; cursor: default; }
 
     #status { margin: 0; min-height: 1.4em; text-align: center; }
     #status.error { color: #f87171; }
@@ -103,6 +104,69 @@
       font-size: 0.9rem;
       line-height: 1.5;
     }
+
+    #micButton {
+      display: block;
+      margin-top: 6px;
+      padding: 3px 10px;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      border-radius: 999px;
+      background: transparent;
+      color: #eee;
+      font: inherit;
+      cursor: pointer;
+    }
+
+    #micButton[hidden] { display: none; }
+    #micButton[aria-pressed="false"] { opacity: 0.55; text-decoration: line-through; }
+
+    #instrumentName {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      text-shadow: 0 1px 4px #000;
+      transform-origin: right center;
+      pointer-events: none;
+    }
+
+    #instrumentName.bump { animation: bump 0.45s ease-out; }
+
+    @keyframes bump {
+      0% { transform: scale(1.5); color: #c084fc; }
+      100% { transform: scale(1); color: #eee; }
+    }
+
+    #flash {
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      box-shadow: inset 0 0 0 6px #fff;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    #flash.on { animation: flash 0.2s ease-out; }
+
+    @keyframes flash {
+      0% { opacity: 1; }
+      100% { opacity: 0; }
+    }
+
+    #loading {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.1rem;
+      pointer-events: none;
+    }
+
+    #loading[hidden] { display: none; }
+
+    #credits { margin: 0; font-size: 0.75rem; opacity: 0.6; text-align: center; }
 
     /* Pitch guide: not mirrored, so it sits on the visual right edge. */
     #pitchGuide {
@@ -145,8 +209,15 @@
       <div>Hands: <span id="handCount">0</span></div>
       <div>Delegate: <span id="delegate">-</span></div>
       <div>Audio: <span id="audioState">off</span></div>
+      <div>Mic peak: <span id="micPeak">-</span></div>
+      <button id="micButton" type="button" aria-pressed="true">🎤 Snap: on</button>
     </div>
+    <div id="instrumentName"></div>
+    <div id="loading" hidden></div>
+    <div id="flash"></div>
   </div>
+
+  <p id="credits">Samples (CC BY 3.0): Salamander Grand Piano by Alexander Holm; guitar, harp and organ from nbrosowsky/tonejs-instruments.</p>
 
   <script type="module">
     const VISION_BASE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18";
@@ -182,6 +253,25 @@
     const STALLED_VIDEO_MS = 1000; // release all notes if the camera stops sending frames
     const PINCH_COLOR = "#22ff66";
 
+    // Snap detection. Raise the threshold if other noises switch instruments.
+    const SNAP_THRESHOLD = 40;      // peak deviation from silence, out of 128
+    const SNAP_COOLDOWN_MS = 500;
+    const SNAP_MUTE_AFTER_NOTE_MS = 200; // ignore the mic while a new note's attack plays
+    const SNAP_HIGHPASS_HZ = 3000;
+
+    // Sampled instruments. "s" in a file name means sharp (Ds3 = D#3).
+    const SAMPLE_TIMEOUT_MS = 20000;
+    const PIANO_URL = "https://tonejs.github.io/audio/salamander/";
+    // Pinned to one commit, so these files can't change underneath the app.
+    const LIBRARY_URL = "https://cdn.jsdelivr.net/gh/nbrosowsky/tonejs-instruments@622c2f1c32c8cfce4158ddc3eb26e518ddef37e5/samples/";
+    const MINOR_THIRDS = ["C3", "Ds3", "Fs3", "A3", "C4", "Ds4", "Fs4", "A4", "C5"];
+    const INSTRUMENTS = [
+      { name: "Grand Piano", icon: "🎹", baseUrl: PIANO_URL, notes: MINOR_THIRDS },
+      { name: "Organ", icon: "🎶", baseUrl: `${LIBRARY_URL}organ/`, notes: MINOR_THIRDS },
+      { name: "Acoustic Guitar", icon: "🎸", baseUrl: `${LIBRARY_URL}guitar-acoustic/`, notes: MINOR_THIRDS },
+      { name: "Harp", icon: "🎵", baseUrl: `${LIBRARY_URL}harp/`, notes: ["C3", "E3", "G3", "D4", "F4", "A4", "C5"] }
+    ];
+
     // Pitch mapping: wrist Y (0 = top of frame, 1 = bottom) to a chromatic C3-C5 range.
     const NOTE_NAMES = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
     const LOW_MIDI = 48;      // C3
@@ -201,6 +291,11 @@
     const delegateEl = document.getElementById("delegate");
     const pitchGuide = document.getElementById("pitchGuide");
     const audioStateEl = document.getElementById("audioState");
+    const micPeakEl = document.getElementById("micPeak");
+    const micButton = document.getElementById("micButton");
+    const instrumentNameEl = document.getElementById("instrumentName");
+    const loadingEl = document.getElementById("loading");
+    const flashEl = document.getElementById("flash");
 
     let HandLandmarker;
     let handLandmarker;
@@ -211,7 +306,15 @@
     let previousNotes = new Map(); // hand label -> MIDI note shown on the last frame
     const pinches = new Map();     // hand label -> { isPinching, note, lastSeen }
     let previousLandmarks = new Map(); // hand label -> smoothed landmarks on the last frame
-    let synth;
+    let instruments = [];          // loaded instruments: { name, icon, sampler }
+    let instrumentIndex = 0;
+    let currentSampler;
+    let mic = null;                // { context, stream, analyser, data } while listening
+    let micEnabled = true;
+    let micRequest = 0;            // lets a stop cancel a mic request that is still pending
+    let micPeakMax = 0;
+    let lastSnapTime = 0;
+    let lastAttackTime = 0;
     let lastFrameAt = 0;
 
     function setStatus(message, isError = false) {
@@ -280,20 +383,7 @@
         return;
       }
       try {
-        const started = Tone.start();
-        if (!synth) {
-          Tone.getContext().lookAhead = 0.01; // default is 0.1s, which feels laggy when playing
-          synth = new Tone.PolySynth({
-            voice: Tone.Synth,
-            maxPolyphony: 8, // includes voices still fading out after release
-            options: {
-              oscillator: { type: "fattriangle", count: 3, spread: 20 }, // 3 detuned oscillators
-              envelope: { attack: 0.05, decay: 0.3, sustain: 0.6, release: 0.4 }
-            }
-          }).toDestination();
-          synth.volume.value = DB_NEAR; // loudest possible note
-        }
-        await started;
+        await Tone.start();
         audioStateEl.textContent = "on";
       } catch (error) {
         console.error(error);
@@ -301,13 +391,164 @@
       }
     }
 
+    // Used only if no sampled instrument could be loaded.
+    function createFallbackSynth() {
+      return new Tone.PolySynth({
+        voice: Tone.Synth,
+        maxPolyphony: 8, // includes voices still fading out after release
+        options: {
+          oscillator: { type: "fattriangle", count: 3, spread: 20 }, // 3 detuned oscillators
+          envelope: { attack: 0.05, decay: 0.3, sustain: 0.6, release: 0.4 }
+        }
+      }).toDestination();
+    }
+
+    async function loadSample(url) {
+      const response = await fetch(url, { signal: AbortSignal.timeout(SAMPLE_TIMEOUT_MS) });
+      if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
+      return Tone.getContext().decodeAudioData(await response.arrayBuffer());
+    }
+
+    async function loadInstrument({ name, icon, baseUrl, notes }) {
+      const entries = await Promise.all(notes.map(async (note) =>
+        [note.replace("s", "#"), await loadSample(`${baseUrl}${note}.mp3`)]));
+      const sampler = new Tone.Sampler({ urls: Object.fromEntries(entries), release: 0.4 }).toDestination();
+      sampler.volume.value = DB_NEAR; // loudest possible note
+      return { name, icon, sampler };
+    }
+
+    function showInstrument() {
+      const { name, icon } = instruments[instrumentIndex];
+      instrumentNameEl.textContent = `${icon} ${name}`;
+    }
+
+    // Never throws: a failed instrument is skipped, and the synth is the last resort.
+    async function loadInstruments() {
+      if (!window.Tone) return;
+      let finished = 0;
+      const showProgress = () => {
+        loadingEl.textContent = `Loading instruments... (${finished}/${INSTRUMENTS.length})`;
+      };
+
+      try {
+        Tone.getContext().lookAhead = 0.01; // default is 0.1s, which feels laggy when playing
+        loadingEl.hidden = false;
+        showProgress();
+
+        const results = await Promise.all(INSTRUMENTS.map(async (definition) => {
+          try {
+            return await loadInstrument(definition);
+          } catch (error) {
+            console.error(`Could not load ${definition.name}:`, error);
+            return null;
+          } finally {
+            finished++;
+            showProgress();
+          }
+        }));
+
+        instruments = results.filter(Boolean);
+        if (!instruments.length) {
+          instruments = [{ name: "Synth", icon: "🎛️", sampler: createFallbackSynth() }];
+          instruments[0].sampler.volume.value = DB_NEAR;
+        }
+        currentSampler = instruments[0].sampler;
+        showInstrument();
+      } catch (error) {
+        console.error(error);
+        audioStateEl.textContent = "failed";
+      } finally {
+        loadingEl.hidden = true;
+      }
+    }
+
+    // Restart a one-shot CSS animation.
+    function replay(element, className) {
+      element.classList.remove(className);
+      void element.offsetWidth; // forces a reflow so the animation starts again
+      element.classList.add(className);
+    }
+
+    function onSnap() {
+      replay(flashEl, "on");
+      if (instruments.length < 2) return;
+      currentSampler.releaseAll();
+      instrumentIndex = (instrumentIndex + 1) % instruments.length;
+      currentSampler = instruments[instrumentIndex].sampler;
+      showInstrument();
+      replay(instrumentNameEl, "bump");
+    }
+
+    // Listen-only: the mic is analysed but never connected to the speakers.
+    async function startMic() {
+      if (mic || !micEnabled) return;
+      const request = ++micRequest;
+      let context;
+      let stream;
+
+      try {
+        context = new AudioContext(); // created before any await, while still inside the click
+        stream = await navigator.mediaDevices.getUserMedia({
+          // Noise suppression and auto gain would flatten the short spike of a snap.
+          audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false }
+        });
+        await context.resume();
+        if (request !== micRequest) { // stopped or restarted while waiting
+          stream.getTracks().forEach((track) => track.stop());
+          context.close();
+          return;
+        }
+
+        const filter = context.createBiquadFilter();
+        filter.type = "highpass";
+        filter.frequency.value = SNAP_HIGHPASS_HZ;
+        const analyser = context.createAnalyser();
+        analyser.fftSize = 2048; // about 43ms of audio, so no gaps between animation frames
+        context.createMediaStreamSource(stream).connect(filter).connect(analyser);
+
+        mic = { context, stream, analyser, data: new Uint8Array(analyser.fftSize) };
+        micButton.hidden = false;
+        stream.getAudioTracks()[0].addEventListener("ended", stopMic);
+      } catch (error) {
+        console.log("Snap detection unavailable:", error.name, error.message);
+        stream?.getTracks().forEach((track) => track.stop());
+        context?.close();
+        if (request === micRequest) micButton.hidden = true;
+      }
+    }
+
+    function stopMic() {
+      micRequest++;
+      mic?.stream.getTracks().forEach((track) => track.stop());
+      mic?.context.close();
+      mic = null;
+      micPeakMax = 0;
+      micPeakEl.textContent = "-";
+    }
+
+    function detectSnap(now) {
+      if (!mic || !micEnabled) return;
+      mic.analyser.getByteTimeDomainData(mic.data);
+      let peak = 0;
+      for (const value of mic.data) peak = Math.max(peak, Math.abs(value - 128));
+      micPeakMax = Math.max(micPeakMax, peak);
+
+      if (peak > SNAP_THRESHOLD &&
+          now - lastSnapTime >= SNAP_COOLDOWN_MS &&
+          now - lastAttackTime >= SNAP_MUTE_AFTER_NOTE_MS) {
+        lastSnapTime = now;
+        onSnap();
+      }
+    }
+
     function releaseAllNotes() {
-      synth?.releaseAll();
+      for (const { sampler } of instruments) sampler.releaseAll();
       pinches.clear();
     }
 
     function stopCamera() {
       releaseAllNotes();
+      stopMic();
       cancelAnimationFrame(animationId);
       video.srcObject?.getTracks().forEach((track) => track.stop());
       video.srcObject = null;
@@ -366,6 +607,8 @@
       if (!video.srcObject) return;
 
       try {
+        detectSnap(performance.now());
+
         // Only run detection when the camera has delivered a new frame.
         if (video.currentTime !== lastVideoTime) {
           lastVideoTime = video.currentTime;
@@ -393,6 +636,9 @@
         fpsEl.textContent = Math.round((frameCount * 1000) / elapsed);
         frameCount = 0;
         fpsWindowStart = now;
+        // Loudest moment since the last update, to help tune SNAP_THRESHOLD.
+        if (mic) micPeakEl.textContent = micPeakMax;
+        micPeakMax = 0;
       }
 
       animationId = requestAnimationFrame(renderLoop);
@@ -534,7 +780,7 @@
       const visible = new Set(hands.map((hand) => hand.key));
       for (const [key, state] of pinches) {
         if (visible.has(key) || now - state.lastSeen <= LOST_HAND_MS) continue;
-        if (state.isPinching) synth?.triggerRelease(state.note);
+        if (state.isPinching) state.sampler?.triggerRelease(state.note);
         pinches.delete(key);
       }
 
@@ -551,7 +797,7 @@
           // Too far away to detect reliably: release any note and skip detection.
           if (state.isPinching) {
             state.isPinching = false;
-            synth?.triggerRelease(state.note);
+            state.sampler?.triggerRelease(state.note);
           }
         } else if (!state.isPinching && ratio < PINCH_RATIO_ON) {
           state.isPinching = true;
@@ -561,10 +807,12 @@
           state.volumeDb = hand.volumeDb;
           // Velocity is a 0-1 gain: convert "dB below the master volume" into that scale.
           const velocity = 10 ** ((state.volumeDb - DB_NEAR) / 20);
-          synth?.triggerAttack(state.note, undefined, velocity); // fixed for the whole note
+          state.sampler = currentSampler;
+          state.sampler?.triggerAttack(state.note, undefined, velocity); // fixed for the whole note
+          lastAttackTime = now;
         } else if (state.isPinching && ratio > PINCH_RATIO_OFF) {
           state.isPinching = false;
-          synth?.triggerRelease(state.note); // the note that started, even if the hand moved
+          state.sampler?.triggerRelease(state.note); // the note that started, even if the hand moved
         }
 
         pinches.set(hand.key, state);
@@ -633,8 +881,17 @@
         setStatus("Camera stopped.");
       } else {
         initAudio(); // first, while still inside the click gesture
+        startMic();
         startCamera();
       }
+    });
+
+    micButton.addEventListener("click", () => {
+      micEnabled = !micEnabled;
+      micButton.setAttribute("aria-pressed", String(micEnabled));
+      micButton.textContent = micEnabled ? "🎤 Snap: on" : "🔇 Snap: off";
+      if (!micEnabled) stopMic(); // releases the microphone entirely
+      else if (video.srcObject) startMic();
     });
 
     // Animation frames pause in hidden tabs, so a held note would never be released.
@@ -642,8 +899,11 @@
       if (document.hidden) releaseAllNotes();
     });
 
+    const instrumentsReady = loadInstruments();
+
     try {
       await loadModel();
+      await instrumentsReady; // no playing until the samples are in
       startButton.disabled = false;
       setStatus("Ready. Click Start Camera.");
     } catch (error) {

@@ -898,7 +898,7 @@
     document.addEventListener("visibilitychange", () => {
       if (document.hidden && video.srcObject) {
         stopCamera();
-        setStatus("Camera stopped (tab hidden).");
+        setStatus("Camera stopped.");
       }
     });
     window.addEventListener("pagehide", stopCamera);

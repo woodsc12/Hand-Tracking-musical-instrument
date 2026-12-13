@@ -40,7 +40,7 @@
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 16px;
+      gap: 8px;
       background: #0d0b14;
       color: #eee;
       font-family: system-ui, sans-serif;
@@ -62,13 +62,13 @@
 
     #startButton:disabled { opacity: 0.5; cursor: default; }
 
-    #status { margin: 0; min-height: 1.4em; text-align: center; font-size: 0.85rem; }
+    #status { margin: 0; min-height: 1.4em; text-align: center; font-size: 0.75rem; }
     #status.error { color: #f87171; }
 
     #stage {
       position: relative;
       width: 100%;
-      max-width: 640px;
+      max-width: 580px;
       aspect-ratio: 16 / 9;
       background: #000;
       border-radius: 12px;
@@ -90,13 +90,13 @@
     /* Not mirrored, so the text reads normally. */
     #hud {
       position: absolute;
-      top: 12px;
-      left: 12px;
-      padding: 8px 12px;
+      top: 6px;
+      left: 6px;
+      padding: 4px 8px;
       border-radius: 8px;
       background: rgba(0, 0, 0, 0.6);
       font-family: ui-monospace, monospace;
-      font-size: 0.9rem;
+      font-size: 0.7rem;
       line-height: 1.5;
     }
 
@@ -889,10 +889,14 @@
       else if (video.srcObject) startMic();
     });
 
-    // Animation frames pause in hidden tabs, so a held note would never be released.
+    // Turn the camera and mic off when the page is hidden. This also releases any held notes.
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden) releaseAllNotes();
+      if (document.hidden && video.srcObject) {
+        stopCamera();
+        setStatus("Camera stopped (tab hidden).");
+      }
     });
+    window.addEventListener("pagehide", stopCamera);
 
     const instrumentsReady = loadInstruments();
 

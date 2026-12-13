@@ -35,7 +35,7 @@
 
     body {
       margin: 0;
-      padding: 24px 24px 96px; /* bottom space so the fixed button doesn't cover content */
+      padding: 24px 24px 24px;
       min-height: 100vh;
       display: flex;
       flex-direction: column;
@@ -49,11 +49,6 @@
     h1 { margin: 0; font-size: 1.4rem; }
 
     #startButton {
-      position: fixed;
-      bottom: 24px;
-      left: 50%;
-      transform: translateX(-50%);
-      z-index: 10;
       min-width: 180px;
       padding: 14px 32px;
       border: 0;
@@ -67,13 +62,13 @@
 
     #startButton:disabled { opacity: 0.5; cursor: default; }
 
-    #status { margin: 0; min-height: 1.4em; text-align: center; }
+    #status { margin: 0; min-height: 1.4em; text-align: center; font-size: 0.85rem; }
     #status.error { color: #f87171; }
 
     #stage {
       position: relative;
       width: 100%;
-      max-width: 960px;
+      max-width: 640px;
       aspect-ratio: 16 / 9;
       background: #000;
       border-radius: 12px;
@@ -197,7 +192,6 @@
 <body>
   <h1>Hand Instrument</h1>
 
-  <button id="startButton" type="button" disabled>Start Camera</button>
   <p id="status" role="status">Loading hand tracking model...</p>
 
   <div id="stage">
@@ -217,6 +211,7 @@
     <div id="flash"></div>
   </div>
 
+  <button id="startButton" type="button" disabled>Start Camera</button>
   <p id="credits">Samples (CC BY 3.0): Salamander Grand Piano by Alexander Holm; guitar, harp and organ from nbrosowsky/tonejs-instruments.</p>
 
   <script type="module">
@@ -254,7 +249,7 @@
     const PINCH_COLOR = "#22ff66";
 
     // Snap detection. Raise the threshold if other noises switch instruments.
-    const SNAP_THRESHOLD = 40;      // peak deviation from silence, out of 128
+    const SNAP_THRESHOLD = 80;      // peak deviation from silence, out of 128
     const SNAP_COOLDOWN_MS = 500;
     const SNAP_MUTE_AFTER_NOTE_MS = 200; // ignore the mic while a new note's attack plays
     const SNAP_HIGHPASS_HZ = 3000;

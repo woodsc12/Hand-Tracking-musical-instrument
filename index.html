@@ -40,15 +40,16 @@
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 8px;
+      gap: 0;
       background: #0d0b14;
       color: #eee;
       font-family: system-ui, sans-serif;
     }
 
-    h1 { margin: 0; font-size: 1.4rem; }
+    h1 { margin: 0 0 2px 0; font-size: 1.4rem; }
 
     #startButton {
+      margin-top: 8px;
       min-width: 180px;
       padding: 14px 32px;
       border: 0;
@@ -62,13 +63,14 @@
 
     #startButton:disabled { opacity: 0.5; cursor: default; }
 
-    #status { margin: 0; min-height: 1.4em; text-align: center; font-size: 0.75rem; }
+    #status { margin: 0 0 12px 0; min-height: 1.4em; text-align: center; font-size: 0.75rem; }
     #status.error { color: #f87171; }
 
     #stage {
       position: relative;
       width: 100%;
       max-width: 580px;
+      max-height: 60vh;
       aspect-ratio: 16 / 9;
       background: #000;
       border-radius: 12px;
@@ -86,6 +88,9 @@
 
     /* The video only feeds the tracker; the canvas shows each processed frame. */
     #video { opacity: 0; }
+
+    /* Keeps the picture's proportions (black side bars) when max-height caps the stage. */
+    #overlay { object-fit: contain; }
 
     /* Not mirrored, so the text reads normally. */
     #hud {
@@ -113,7 +118,7 @@
     }
 
     #micButton[hidden] { display: none; }
-    #micButton[aria-pressed="false"] { opacity: 0.55; text-decoration: line-through; }
+    #micButton[aria-pressed="false"] { opacity: 0.55; }
 
     #instrumentName {
       position: absolute;
@@ -161,7 +166,7 @@
 
     #loading[hidden] { display: none; }
 
-    #credits { margin: 0; font-size: 0.75rem; opacity: 0.6; text-align: center; }
+    #credits { margin: 4px 0 0 0; font-size: 0.75rem; opacity: 0.6; text-align: center; }
 
     /* Pitch guide: not mirrored, so it sits on the visual right edge. */
     #pitchGuide {

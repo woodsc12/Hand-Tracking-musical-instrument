@@ -560,9 +560,10 @@
           // Unit vector perpendicular to the string
           const nx = -dy / length;
           const ny = dx / length;
+          const swing = Math.cos(performance.now() / 15); // -1 to 1 over time, so the wave moves side to side
           for (let i = 1; i <= 20; i++) {
             const segment = i / 20; // 0 to 1 along the string
-            const offset = Math.sin(segment * Math.PI * 4) * s.vibration * 8 * unit;
+            const offset = Math.sin(segment * Math.PI * 4) * swing * s.vibration * 8 * unit;
             ctx.lineTo(s.x1 + dx * segment + nx * offset, s.y1 + dy * segment + ny * offset);
           }
           s.vibration *= 0.92;

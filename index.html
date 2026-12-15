@@ -259,6 +259,12 @@
     const SNAP_MUTE_AFTER_NOTE_MS = 200; // ignore the mic while a new note's attack plays
     const SNAP_HIGHPASS_HZ = 3000;
 
+    // Pinch particles: burst when a note starts.
+    const PARTICLE_COUNT = 15;
+    const PARTICLE_LIFE = 30;  // frames (~0.5s at 60fps)
+    const PARTICLE_SPEED = 3;  // max initial speed in canvas pixels
+    const PARTICLE_SIZE = 4;   // radius in canvas pixels
+
     // Sampled instruments. "s" in a file name means sharp (Ds3 = D#3).
     const SAMPLE_TIMEOUT_MS = 20000;
     const PIANO_URL = "https://tonejs.github.io/audio/salamander/";
@@ -316,6 +322,7 @@
     let lastSnapTime = 0;
     let lastAttackTime = 0;
     let lastFrameAt = 0;
+    let particles = [];
 
     function setStatus(message, isError = false) {
       statusEl.textContent = message;
@@ -467,6 +474,43 @@
       element.classList.remove(className);
       void element.offsetWidth; // forces a reflow so the animation starts again
       element.classList.add(className);
+    }
+
+    function spawnParticles(landmarks) {
+      const mx = (landmarks[THUMB_TIP].x + landmarks[INDEX_TIP].x) / 2 * canvas.width;
+      const my = (landmarks[THUMB_TIP].y + landmarks[INDEX_TIP].y) / 2 * canvas.height;
+      const scale = canvas.width / 1280;
+      for (let i = 0; i < PARTICLE_COUNT; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = (0.5 + Math.random()) * PARTICLE_SPEED * scale;
+        particles.push({
+          x: mx, y: my,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          life: PARTICLE_LIFE,
+          maxLife: PARTICLE_LIFE
+        });
+      }
+    }
+
+    function updateAndDrawParticles() {
+      const scale = canvas.width / 1280;
+      ctx.shadowBlur = 0;
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += 0.15 * scale;
+        p.life--;
+        if (p.life <= 0) { particles.splice(i, 1); continue; }
+        const alpha = p.life / p.maxLife;
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = PINCH_COLOR;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, PARTICLE_SIZE * scale * alpha, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
     }
 
     function onSnap() {
@@ -696,6 +740,8 @@
           ctx.fill();
         }
       }
+
+      updateAndDrawParticles();
     }
 
     function yToPitch(y) {
@@ -810,6 +856,7 @@
           state.sampler = currentSampler;
           state.sampler?.triggerAttack(state.note, undefined, velocity); // fixed for the whole note
           lastAttackTime = now;
+          spawnParticles(hand.landmarks);
         } else if (state.isPinching && ratio > PINCH_RATIO_OFF) {
           state.isPinching = false;
           state.sampler?.triggerRelease(state.note); // the note that started, even if the hand moved

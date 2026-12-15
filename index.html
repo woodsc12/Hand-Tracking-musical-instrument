@@ -541,12 +541,14 @@
 
     function drawStrings() {
       const scale = canvas.width / 1280;
+      // Canvas pixels per on-screen CSS pixel, so strings and labels keep their on-screen size.
+      const unit = canvas.width / canvas.clientWidth;
       ctx.save();
       for (const s of drawnStrings) {
-        ctx.shadowBlur = STRING_GLOW * scale;
+        ctx.shadowBlur = STRING_GLOW * unit;
         ctx.shadowColor = accentColor();
         ctx.strokeStyle = accentColor();
-        ctx.lineWidth = STRING_WIDTH * scale;
+        ctx.lineWidth = STRING_WIDTH * unit;
         ctx.lineCap = "round";
         ctx.globalAlpha = 0.85;
         ctx.beginPath();
@@ -560,21 +562,21 @@
         ctx.shadowBlur = 0;
         ctx.globalAlpha = 0.7;
         ctx.fillStyle = "#fff";
-        ctx.font = `500 ${12 * scale}px system-ui, sans-serif`;
+        ctx.font = `500 ${12 * unit}px system-ui, sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.save();
         ctx.setTransform(-1, 0, 0, 1, canvas.width, 0); // cancel the CSS mirroring for text
-        ctx.fillText(s.note, canvas.width - mx, my - 12 * scale);
+        ctx.fillText(s.note, canvas.width - mx, my - 12 * unit);
         ctx.restore();
       }
 
       // In-progress string while dragging
       if (drawState && drawState.drawing && drawState.currentX !== undefined) {
-        ctx.shadowBlur = STRING_GLOW * scale;
+        ctx.shadowBlur = STRING_GLOW * unit;
         ctx.shadowColor = accentColor();
         ctx.strokeStyle = accentColor();
-        ctx.lineWidth = STRING_WIDTH * scale;
+        ctx.lineWidth = STRING_WIDTH * unit;
         ctx.lineCap = "round";
         ctx.globalAlpha = 0.5;
         ctx.setLineDash([8 * scale, 8 * scale]);
@@ -613,6 +615,7 @@
           s.lastPluckTime = now;
           const velocity = 0.7; // fixed velocity for plucked strings
           currentSampler?.triggerAttackRelease(s.note, "8n", undefined, velocity);
+          lastAttackTime = now; // keeps the mic from hearing the pluck as a snap
           // Spawn particles at string midpoint
           const fakeLandmarks = [...landmarks];
           const midX = (s.x1 + s.x2) / 2 / canvas.width;

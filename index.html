@@ -154,13 +154,13 @@
       position: absolute;
       bottom: 8px;
       right: 8px;
-      width: 28px;
-      height: 28px;
+      padding: 4px 14px;
       border: 1px solid rgba(255, 255, 255, 0.15);
-      border-radius: 50%;
+      border-radius: 999px;
       background: rgba(0, 0, 0, 0.4);
       color: rgba(255, 255, 255, 0.4);
-      font-size: 0.7rem;
+      font-family: system-ui, sans-serif;
+      font-size: 0.65rem;
       cursor: pointer;
       pointer-events: auto;
       z-index: 10;
@@ -233,7 +233,7 @@
     <div id="instrumentName"></div>
     <div id="loading" hidden></div>
     <div id="flash"></div>
-    <button id="clearStrings" type="button" hidden>✕</button>
+    <button id="clearStrings" type="button" hidden>Clear</button>
   </div>
 
   <button id="startButton" type="button" disabled>Start Camera</button>
@@ -553,8 +553,31 @@
         ctx.globalAlpha = 0.85;
         ctx.beginPath();
         ctx.moveTo(s.x1, s.y1);
-        ctx.lineTo(s.x2, s.y2);
+        if (s.vibration > 0.01) {
+          const dx = s.x2 - s.x1;
+          const dy = s.y2 - s.y1;
+          const length = Math.hypot(dx, dy);
+          // Unit vector perpendicular to the string
+          const nx = -dy / length;
+          const ny = dx / length;
+          for (let i = 1; i <= 20; i++) {
+            const segment = i / 20; // 0 to 1 along the string
+            const offset = Math.sin(segment * Math.PI * 4) * s.vibration * 8 * unit;
+            ctx.lineTo(s.x1 + dx * segment + nx * offset, s.y1 + dy * segment + ny * offset);
+          }
+          s.vibration *= 0.92;
+        } else {
+          ctx.lineTo(s.x2, s.y2);
+        }
         ctx.stroke();
+
+        // Fixed endpoints, with the same glow as the string
+        ctx.fillStyle = accentColor();
+        for (const [x, y] of [[s.x1, s.y1], [s.x2, s.y2]]) {
+          ctx.beginPath();
+          ctx.arc(x, y, 5 * unit, 0, Math.PI * 2);
+          ctx.fill();
+        }
 
         // Note label at midpoint
         const mx = (s.x1 + s.x2) / 2;
@@ -613,6 +636,7 @@
           if (!currentTips.get(key).some((tip, i) => segmentsCross(before[i], tip, start, end))) continue;
 
           s.lastPluckTime = now;
+          s.vibration = 1.0;
           const velocity = 0.7; // fixed velocity for plucked strings
           currentSampler?.triggerAttackRelease(s.note, "8n", undefined, velocity);
           lastAttackTime = now; // keeps the mic from hearing the pluck as a snap
@@ -1031,7 +1055,8 @@
                 x1: drawState.startX, y1: drawState.startY,
                 x2: mx, y2: my,
                 midi, note: noteName(midi),
-                lastPluckTime: now // brief grace so opening the fingers doesn't pluck it
+                lastPluckTime: now, // brief grace so opening the fingers doesn't pluck it
+                vibration: 0
               });
               clearStringsEl.hidden = false;
             }

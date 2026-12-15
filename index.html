@@ -510,14 +510,11 @@
         if (p.life <= 0) { particles.splice(i, 1); continue; }
         const alpha = p.life / p.maxLife;
         ctx.globalAlpha = alpha;
-        ctx.shadowBlur = 12 * scale;
-        ctx.shadowColor = accentColor();
         ctx.fillStyle = accentColor();
         ctx.beginPath();
         ctx.arc(p.x, p.y, PARTICLE_SIZE * scale * alpha, 0, Math.PI * 2);
         ctx.fill();
       }
-      ctx.shadowBlur = 0;
       ctx.globalAlpha = 1;
     }
 
@@ -706,14 +703,10 @@
         // Landmark coordinates are normalized (0 to 1), so convert to canvas pixels.
         const point = (i) => [landmarks[i].x * canvas.width, landmarks[i].y * canvas.height];
 
-        // Skeleton lines — neon glow, reactive to pinch
-        const skeletonWidth = isPinching ? 5 : 3;
-        const skeletonAlpha = isPinching ? 1.0 : 0.6;
-        const glowSize = isPinching ? 18 : 10;
-        ctx.shadowBlur = glowSize * scale;
-        ctx.shadowColor = "rgba(168, 85, 247, " + skeletonAlpha + ")";
-        ctx.strokeStyle = "rgba(192, 132, 252, " + skeletonAlpha + ")";
-        ctx.lineWidth = skeletonWidth * scale;
+        // Skeleton lines
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 3 * scale;
         ctx.lineCap = "round";
         ctx.beginPath();
         for (const { start, end } of HandLandmarker.HAND_CONNECTIONS) {

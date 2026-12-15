@@ -22,7 +22,7 @@
     form-action 'none';
   ">
 
-  <title>Hand Instrument - Phase 5B</title>
+  <title>Hand Instrument - Phase 6</title>
 
   <!-- Subresource Integrity: the browser refuses to run this file if its hash doesn't match. -->
   <script
@@ -150,6 +150,24 @@
 
     #flash.on { animation: flash 0.2s ease-out; }
 
+    #clearStrings {
+      position: absolute;
+      bottom: 8px;
+      right: 8px;
+      width: 28px;
+      height: 28px;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      border-radius: 50%;
+      background: rgba(0, 0, 0, 0.4);
+      color: rgba(255, 255, 255, 0.4);
+      font-size: 0.7rem;
+      cursor: pointer;
+      pointer-events: auto;
+      z-index: 10;
+    }
+    #clearStrings:hover { color: rgba(255, 255, 255, 0.8); border-color: rgba(255, 255, 255, 0.4); }
+    #clearStrings[hidden] { display: none; }
+
     @keyframes flash {
       0% { opacity: 1; }
       100% { opacity: 0; }
@@ -215,6 +233,7 @@
     <div id="instrumentName"></div>
     <div id="loading" hidden></div>
     <div id="flash"></div>
+    <button id="clearStrings" type="button" hidden>✕</button>
   </div>
 
   <button id="startButton" type="button" disabled>Start Camera</button>
@@ -269,6 +288,12 @@
     const PARTICLE_SPEED = 8;       // max initial speed in canvas pixels
     const PARTICLE_SIZE = 7;        // radius in canvas pixels
 
+    // User-drawn strings.
+    const DRAW_HOLD_MS = 2000;      // pinch hold time before draw mode activates
+    const STRING_WIDTH = 3;         // base string line width in canvas pixels
+    const STRING_GLOW = 12;         // shadowBlur for string glow
+    const PLUCK_COOLDOWN_MS = 150;  // per-string cooldown to prevent retriggering
+
     // Sampled instruments. "s" in a file name means sharp (Ds3 = D#3).
     const SAMPLE_TIMEOUT_MS = 20000;
     const PIANO_URL = "https://tonejs.github.io/audio/salamander/";
@@ -306,6 +331,7 @@
     const instrumentNameEl = document.getElementById("instrumentName");
     const loadingEl = document.getElementById("loading");
     const flashEl = document.getElementById("flash");
+    const clearStringsEl = document.getElementById("clearStrings");
     const colorDotEl = document.getElementById("colorDot");
 
     let HandLandmarker;
@@ -328,6 +354,9 @@
     let lastAttackTime = 0;
     let lastFrameAt = 0;
     let particles = [];
+    let drawnStrings = [];             // { x1, y1, x2, y2, midi, note, lastPluckTime }
+    let drawState = null;              // { startX, startY, holdStart, drawing, handKey } while pinching to draw
+    let previousTips = new Map();      // hand label -> fingertip positions on the last frame
 
     function setStatus(message, isError = false) {
       statusEl.textContent = message;
@@ -481,7 +510,18 @@
       element.classList.add(className);
     }
 
-    function spawnParticles(landmarks, count) {
+    // 0 to 1: how far through the draw-hold countdown the current pinch is.
+    function drawHoldProgress() {
+      if (!drawState || drawState.drawing) return 0;
+      return Math.min((performance.now() - drawState.holdStart) / DRAW_HOLD_MS, 1);
+    }
+
+    // Only the hand that is drawing may cancel its own draw.
+    function cancelDraw(handKey) {
+      if (drawState?.handKey === handKey) drawState = null;
+    }
+
+    function spawnParticles(landmarks, count, white = 0) {
       const mx = (landmarks[THUMB_TIP].x + landmarks[INDEX_TIP].x) / 2 * canvas.width;
       const my = (landmarks[THUMB_TIP].y + landmarks[INDEX_TIP].y) / 2 * canvas.height;
       const scale = canvas.width / 1280;
@@ -493,9 +533,99 @@
           vx: Math.cos(angle) * speed,
           vy: Math.sin(angle) * speed,
           life: PARTICLE_LIFE,
-          maxLife: PARTICLE_LIFE
+          maxLife: PARTICLE_LIFE,
+          white // 0 = accent color, 1 = white
         });
       }
+    }
+
+    function drawStrings() {
+      const scale = canvas.width / 1280;
+      ctx.save();
+      for (const s of drawnStrings) {
+        ctx.shadowBlur = STRING_GLOW * scale;
+        ctx.shadowColor = accentColor();
+        ctx.strokeStyle = accentColor();
+        ctx.lineWidth = STRING_WIDTH * scale;
+        ctx.lineCap = "round";
+        ctx.globalAlpha = 0.85;
+        ctx.beginPath();
+        ctx.moveTo(s.x1, s.y1);
+        ctx.lineTo(s.x2, s.y2);
+        ctx.stroke();
+
+        // Note label at midpoint
+        const mx = (s.x1 + s.x2) / 2;
+        const my = (s.y1 + s.y2) / 2;
+        ctx.shadowBlur = 0;
+        ctx.globalAlpha = 0.7;
+        ctx.fillStyle = "#fff";
+        ctx.font = `500 ${12 * scale}px system-ui, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.save();
+        ctx.setTransform(-1, 0, 0, 1, canvas.width, 0); // cancel the CSS mirroring for text
+        ctx.fillText(s.note, canvas.width - mx, my - 12 * scale);
+        ctx.restore();
+      }
+
+      // In-progress string while dragging
+      if (drawState && drawState.drawing && drawState.currentX !== undefined) {
+        ctx.shadowBlur = STRING_GLOW * scale;
+        ctx.shadowColor = accentColor();
+        ctx.strokeStyle = accentColor();
+        ctx.lineWidth = STRING_WIDTH * scale;
+        ctx.lineCap = "round";
+        ctx.globalAlpha = 0.5;
+        ctx.setLineDash([8 * scale, 8 * scale]);
+        ctx.beginPath();
+        ctx.moveTo(drawState.startX, drawState.startY);
+        ctx.lineTo(drawState.currentX, drawState.currentY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      ctx.restore();
+    }
+
+    // True if the segment p1-p2 crosses the segment q1-q2.
+    function segmentsCross(p1, p2, q1, q2) {
+      // Which side of the line a-b the point c is on.
+      const side = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) > 0;
+      return side(q1, q2, p1) !== side(q1, q2, p2) && side(p1, p2, q1) !== side(p1, p2, q2);
+    }
+
+    // A string is plucked when a fingertip's movement since the last frame crosses it.
+    function detectPlucks(hands, now) {
+      const currentTips = new Map(hands.map(({ key, landmarks }) => [key, FINGERTIPS.map((tip) =>
+        ({ x: landmarks[tip].x * canvas.width, y: landmarks[tip].y * canvas.height }))]));
+
+      for (const s of drawnStrings) {
+        if (now - s.lastPluckTime < PLUCK_COOLDOWN_MS) continue;
+        const start = { x: s.x1, y: s.y1 };
+        const end = { x: s.x2, y: s.y2 };
+
+        for (const { key, landmarks } of hands) {
+          const before = previousTips.get(key);
+          if (!before) continue;
+          if (!currentTips.get(key).some((tip, i) => segmentsCross(before[i], tip, start, end))) continue;
+
+          s.lastPluckTime = now;
+          const velocity = 0.7; // fixed velocity for plucked strings
+          currentSampler?.triggerAttackRelease(s.note, "8n", undefined, velocity);
+          // Spawn particles at string midpoint
+          const fakeLandmarks = [...landmarks];
+          const midX = (s.x1 + s.x2) / 2 / canvas.width;
+          const midY = (s.y1 + s.y2) / 2 / canvas.height;
+          fakeLandmarks[THUMB_TIP] = { ...landmarks[THUMB_TIP], x: midX, y: midY };
+          fakeLandmarks[INDEX_TIP] = { ...landmarks[INDEX_TIP], x: midX, y: midY };
+          spawnParticles(fakeLandmarks, PARTICLE_BURST);
+          break; // one pluck per string per frame
+        }
+      }
+
+      // Updated even with no strings, so a new string never sees stale positions.
+      previousTips = currentTips;
     }
 
     function updateAndDrawParticles() {
@@ -514,6 +644,11 @@
         ctx.beginPath();
         ctx.arc(p.x, p.y, PARTICLE_SIZE * scale * alpha, 0, Math.PI * 2);
         ctx.fill();
+        if (p.white > 0) { // draw-hold indicator: tint toward white
+          ctx.globalAlpha = alpha * p.white;
+          ctx.fillStyle = "#ffffff";
+          ctx.fill();
+        }
       }
       ctx.globalAlpha = 1;
     }
@@ -593,6 +728,7 @@
     function releaseAllNotes() {
       for (const { sampler } of instruments) sampler.releaseAll();
       pinches.clear();
+      drawState = null;
     }
 
     function stopCamera() {
@@ -606,6 +742,10 @@
       handCountEl.textContent = "0";
       previousNotes.clear();
       previousLandmarks.clear();
+      previousTips.clear();
+      drawnStrings = [];
+      drawState = null;
+      clearStringsEl.hidden = true;
       pitchGuide.hidden = true;
       startButton.textContent = "Start Camera";
       startButton.disabled = false;
@@ -667,6 +807,7 @@
           updatePinches(hands, lastFrameAt);
           drawHands(hands);
           drawNoteLabels(hands);
+          detectPlucks(hands, lastFrameAt);
           handCountEl.textContent = result.landmarks.length;
           frameCount++;
         }
@@ -746,6 +887,7 @@
         }
       }
 
+      drawStrings();
       updateAndDrawParticles();
     }
 
@@ -832,6 +974,7 @@
       for (const [key, state] of pinches) {
         if (visible.has(key) || now - state.lastSeen <= LOST_HAND_MS) continue;
         if (state.isPinching) state.sampler?.triggerRelease(state.note);
+        cancelDraw(key);
         pinches.delete(key);
       }
 
@@ -846,6 +989,7 @@
 
         if (state.tooSmall) {
           // Too far away to detect reliably: release any note and skip detection.
+          cancelDraw(hand.key);
           if (state.isPinching) {
             state.isPinching = false;
             state.sampler?.triggerRelease(state.note);
@@ -856,21 +1000,63 @@
           state.note = noteName(hand.midi);
           state.size = hand.size;
           state.volumeDb = hand.volumeDb;
+          // Pinch-to-play is off while strings exist. A null sampler means "nothing to release".
+          state.sampler = drawnStrings.length === 0 ? currentSampler : null;
           // Velocity is a 0-1 gain: convert "dB below the master volume" into that scale.
           const velocity = 10 ** ((state.volumeDb - DB_NEAR) / 20);
-          state.sampler = currentSampler;
           state.sampler?.triggerAttack(state.note, undefined, velocity); // fixed for the whole note
           lastAttackTime = now;
           spawnParticles(hand.landmarks, PARTICLE_BURST);
+          // Start the draw-hold timer, unless another hand already owns it.
+          if (!drawState) {
+            const mx = (hand.landmarks[THUMB_TIP].x + hand.landmarks[INDEX_TIP].x) / 2 * canvas.width;
+            const my = (hand.landmarks[THUMB_TIP].y + hand.landmarks[INDEX_TIP].y) / 2 * canvas.height;
+            drawState = { startX: mx, startY: my, holdStart: now, drawing: false, handKey: hand.key };
+          }
         } else if (state.isPinching && ratio > PINCH_RATIO_OFF) {
           state.isPinching = false;
           state.sampler?.triggerRelease(state.note); // the note that started, even if the hand moved
+          // Finish drawing a string if in draw mode
+          if (drawState && drawState.drawing && drawState.handKey === hand.key) {
+            const mx = (hand.landmarks[THUMB_TIP].x + hand.landmarks[INDEX_TIP].x) / 2 * canvas.width;
+            const my = (hand.landmarks[THUMB_TIP].y + hand.landmarks[INDEX_TIP].y) / 2 * canvas.height;
+            const length = Math.hypot(mx - drawState.startX, my - drawState.startY);
+            if (length > 20) { // minimum length to place a string
+              const centerY = ((drawState.startY + my) / 2) / canvas.height;
+              const midi = Math.round(yToPitch(centerY));
+              drawnStrings.push({
+                x1: drawState.startX, y1: drawState.startY,
+                x2: mx, y2: my,
+                midi, note: noteName(midi),
+                lastPluckTime: now // brief grace so opening the fingers doesn't pluck it
+              });
+              clearStringsEl.hidden = false;
+            }
+          }
+          cancelDraw(hand.key);
         }
 
         pinches.set(hand.key, state);
         hand.isPinching = state.isPinching;
-        if (state.isPinching) spawnParticles(hand.landmarks, PARTICLE_SUSTAIN);
         if (state.isPinching) {
+          // Check if the draw-hold timer has elapsed
+          if (drawState && !drawState.drawing && drawState.handKey === hand.key) {
+            const progress = drawHoldProgress(); // read before draw mode switches on
+            if (now - drawState.holdStart >= DRAW_HOLD_MS) {
+              drawState.drawing = true;
+              // Update start position to current pinch point
+              drawState.startX = (hand.landmarks[THUMB_TIP].x + hand.landmarks[INDEX_TIP].x) / 2 * canvas.width;
+              drawState.startY = (hand.landmarks[THUMB_TIP].y + hand.landmarks[INDEX_TIP].y) / 2 * canvas.height;
+            }
+            // Accelerating, whitening particles as the indicator
+            spawnParticles(hand.landmarks, PARTICLE_SUSTAIN + Math.floor(progress * 12), progress);
+          } else {
+            spawnParticles(hand.landmarks, PARTICLE_SUSTAIN);
+          }
+          if (drawState && drawState.drawing && drawState.handKey === hand.key) {
+            drawState.currentX = (hand.landmarks[THUMB_TIP].x + hand.landmarks[INDEX_TIP].x) / 2 * canvas.width;
+            drawState.currentY = (hand.landmarks[THUMB_TIP].y + hand.landmarks[INDEX_TIP].y) / 2 * canvas.height;
+          }
           hand.heldMidi = state.midi;
           hand.heldSize = state.size;
           hand.heldDb = state.volumeDb;
@@ -939,6 +1125,10 @@
       currentSampler = instruments[instrumentIndex].sampler;
       showInstrument();
       replay(instrumentNameEl, "bump");
+    });
+    clearStringsEl.addEventListener("click", () => {
+      drawnStrings = [];
+      clearStringsEl.hidden = true;
     });
 
     startButton.addEventListener("click", () => {

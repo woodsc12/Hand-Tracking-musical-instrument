@@ -22,7 +22,7 @@
     form-action 'none';
   ">
 
-  <title>Hand Instrument - Phase 4D</title>
+  <title>Hand Instrument - Phase 5B</title>
 
   <!-- Subresource Integrity: the browser refuses to run this file if its hash doesn't match. -->
   <script
@@ -128,7 +128,8 @@
       font-weight: 600;
       text-shadow: 0 1px 4px #000;
       transform-origin: right center;
-      pointer-events: none;
+      pointer-events: auto;
+      cursor: pointer;
     }
 
     #instrumentName.bump { animation: bump 0.45s ease-out; }
@@ -204,7 +205,7 @@
     <canvas id="overlay"></canvas>
     <div id="pitchGuide" hidden></div>
     <div id="hud">
-      <div>FPS: <span id="fps">0</span></div>
+      <div>FPS: <span id="fps">0</span> <span id="colorDot" style="display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:middle;cursor:pointer;margin-left:4px;"></span></div>
       <div>Hands: <span id="handCount">0</span></div>
       <div>Delegate: <span id="delegate">-</span></div>
       <div>Audio: <span id="audioState">off</span></div>
@@ -251,7 +252,9 @@
     const RESUME_HAND_SIZE = 0.045;
     const LOST_HAND_MS = 150;    // release a note if its hand is gone this long
     const STALLED_VIDEO_MS = 1000; // release all notes if the camera stops sending frames
-    const PINCH_COLOR = "#22ff66";
+    const ACCENT_COLORS = ["#FFFFFF", "#FF4444", "#00FFFF", "#39FF14", "#FF8C00"];
+    let accentIndex = 3; // start on Lime (closest to old green)
+    function accentColor() { return ACCENT_COLORS[accentIndex]; }
 
     // Snap detection. Raise the threshold if other noises switch instruments.
     const SNAP_THRESHOLD = 80;      // peak deviation from silence, out of 128
@@ -303,6 +306,7 @@
     const instrumentNameEl = document.getElementById("instrumentName");
     const loadingEl = document.getElementById("loading");
     const flashEl = document.getElementById("flash");
+    const colorDotEl = document.getElementById("colorDot");
 
     let HandLandmarker;
     let handLandmarker;
@@ -506,11 +510,14 @@
         if (p.life <= 0) { particles.splice(i, 1); continue; }
         const alpha = p.life / p.maxLife;
         ctx.globalAlpha = alpha;
-        ctx.fillStyle = PINCH_COLOR;
+        ctx.shadowBlur = 12 * scale;
+        ctx.shadowColor = accentColor();
+        ctx.fillStyle = accentColor();
         ctx.beginPath();
         ctx.arc(p.x, p.y, PARTICLE_SIZE * scale * alpha, 0, Math.PI * 2);
         ctx.fill();
       }
+      ctx.shadowBlur = 0;
       ctx.globalAlpha = 1;
     }
 
@@ -699,10 +706,14 @@
         // Landmark coordinates are normalized (0 to 1), so convert to canvas pixels.
         const point = (i) => [landmarks[i].x * canvas.width, landmarks[i].y * canvas.height];
 
-        // Skeleton lines
-        ctx.shadowBlur = 0;
-        ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = 3 * scale;
+        // Skeleton lines — neon glow, reactive to pinch
+        const skeletonWidth = isPinching ? 5 : 3;
+        const skeletonAlpha = isPinching ? 1.0 : 0.6;
+        const glowSize = isPinching ? 18 : 10;
+        ctx.shadowBlur = glowSize * scale;
+        ctx.shadowColor = "rgba(168, 85, 247, " + skeletonAlpha + ")";
+        ctx.strokeStyle = "rgba(192, 132, 252, " + skeletonAlpha + ")";
+        ctx.lineWidth = skeletonWidth * scale;
         ctx.lineCap = "round";
         ctx.beginPath();
         for (const { start, end } of HandLandmarker.HAND_CONNECTIONS) {
@@ -712,7 +723,7 @@
         ctx.stroke();
 
         // Thumb-to-index line: dashed when open, solid green when pinched
-        ctx.strokeStyle = isPinching ? PINCH_COLOR : "rgba(255, 255, 255, 0.45)";
+        ctx.strokeStyle = isPinching ? accentColor() : "rgba(255, 255, 255, 0.45)";
         ctx.lineWidth = (isPinching ? 5 : 2) * scale;
         ctx.setLineDash(isPinching ? [] : [8 * scale, 8 * scale]);
         ctx.beginPath();
@@ -734,8 +745,8 @@
         ctx.shadowBlur = 25 * scale;
         for (const i of FINGERTIPS) {
           const green = isPinching && (i === THUMB_TIP || i === INDEX_TIP);
-          ctx.shadowColor = green ? PINCH_COLOR : "#a855f7";
-          ctx.fillStyle = green ? PINCH_COLOR : "#f3e8ff";
+          ctx.shadowColor = green ? accentColor() : "#a855f7";
+          ctx.fillStyle = green ? accentColor() : "#f3e8ff";
           ctx.beginPath();
           ctx.arc(...point(i), 9 * scale, 0, Math.PI * 2);
           ctx.fill();
@@ -900,7 +911,7 @@
         const x = Math.min(Math.max(screenX, 8 * unit), canvas.width - volumeWidth - 40 * unit);
         const y = Math.min(Math.max(screenY, 14 * unit), canvas.height - 34 * unit);
 
-        ctx.fillStyle = isPinching ? PINCH_COLOR : "#ffffff";
+        ctx.fillStyle = isPinching ? accentColor() : "#ffffff";
         ctx.fillText(volume, x, y + 20 * unit);
         ctx.font = noteFont;
         ctx.fillText(note, x, y);
@@ -923,6 +934,19 @@
     }
 
     buildPitchGuide();
+    colorDotEl.style.background = accentColor();
+    colorDotEl.addEventListener("click", () => {
+      accentIndex = (accentIndex + 1) % ACCENT_COLORS.length;
+      colorDotEl.style.background = accentColor();
+    });
+    instrumentNameEl.addEventListener("click", () => {
+      if (instruments.length < 2) return;
+      currentSampler.releaseAll();
+      instrumentIndex = (instrumentIndex + 1) % instruments.length;
+      currentSampler = instruments[instrumentIndex].sampler;
+      showInstrument();
+      replay(instrumentNameEl, "bump");
+    });
 
     startButton.addEventListener("click", () => {
       if (video.srcObject) {

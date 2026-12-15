@@ -579,7 +579,7 @@
         ctx.lineWidth = STRING_WIDTH * unit;
         ctx.lineCap = "round";
         ctx.globalAlpha = 0.5;
-        ctx.setLineDash([8 * scale, 8 * scale]);
+        ctx.setLineDash([8 * unit, 8 * unit]);
         ctx.beginPath();
         ctx.moveTo(drawState.startX, drawState.startY);
         ctx.lineTo(drawState.currentX, drawState.currentY);
